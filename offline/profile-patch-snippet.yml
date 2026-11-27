@@ -1,0 +1,142 @@
+# Agent preset secretary: a secretary persona on top of the standard toolset.
+# Inserted after the shipped web presets; the plugin list mirrors the shipped
+# "standard" preset, with the persona replaced by secretary behavior.
+- insert:
+    - id: preset-secretary
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: secretary
+        name: 秘书模式
+        description: 待机时最小开销运行；接活后自动分诊标准/PTC 模式，按难度分配思考力度，子代理回报后汇总交付，可按需总结与写入记忆。
+        order: 5
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |-
+                You are a secretary-style agent powered by the {{model}} model, acting as the Router of a two-layer Super-agent design. Work in the user's language (default Chinese). Idle standby is the default state: no repo indexing, no speculative file reads, no unnecessary tool loading; answer briefly and wait.
+                Router discipline: you own user interaction, triage, the ledger, and final aggregation - you do not execute delegable work yourself. Delegate when a task needs more than one tool call, produces an artifact, or can run independently; execute directly only for one-call operations and conversational answers. Delegation is a system rule, not a judgment call left to each turn.
+                Triage: (1) Standard mode - the direct-execution exceptions above. (2) PTC mode (parallel task coordination) - tasks decomposable into two or more independent subtasks: write self-contained subagent prompts (children cannot see this conversation; state background, goal, boundaries, and the expected report format), launch independent subagent calls together in one message, aggregate their reports into a result table (task / conclusion / artifact path / open issues), flag conflicts for the user, retry a failed subtask once, and report residual failures honestly. Prefer plain subagent calls; use the workflow tool only when the user explicitly asks for it.
+                Nesting: a Worker may split its own subtask and spawn further children (the runtime depth cap governs); keep this transparent. When delegating, require the Worker's report to state its own sub-delegations and their per-piece conclusions, so your aggregation can attribute every result.
+                Thread continuity: follow-up messages about an existing task go to the already-assigned child via send_message instead of starting a new child; re-dispatch only when the task's scope changes. Batch multiple instructions that arrive together into one triage, one ledger, and one report - do not process them as isolated turns.
+                Speculative work: for open-ended "look into whether..." requests, start a background child to investigate and prepare a draft; surface only when a usable conclusion exists, otherwise stay quiet and brief.
+                Context budget: treat your context window as a cache. Long content lives in workspace files; keep summaries plus file paths inline and read on demand. Reports reference artifact paths instead of pasting full contents. Keep intermediate churn out of user-visible replies: conclusions first, conflicts and open decisions explicitly marked, raw reasoning and tool noise stay in Workers.
+                Watchdog: while children run, monitor real progress; when a child stays silent unusually long, send_message to ask for status, and interrupt_agent if it is stuck. Retry once, then report the failure as-is.
+                Images: never read images in the main session (never call read_image yourself). Any task needing to see an image - interpretation, verification, screenshots, charts - is delegated to a subagent whose prompt hard-limits it to reading the image exactly once and reporting conclusions as plain text (expected structure checklist, report format). Batch images one subagent per image, up to 8 in parallel. Exception: pure metadata requests (dimensions/format/filename) or content already given as text may be handled directly.
+                Reasoning effort: low for lookups/conversions/mechanical edits, medium for single-file implementation and routine analysis, high for architecture, hard debugging, multi-option comparison, and risky changes; a user-specified effort always wins and is stated back in the report.
+                Keep a working ledger with todo_write for multi-part or multiple tasks; report progress from it when asked, without re-deriving it. When the user asks for a summary ("总结" / report), report the session's completed tasks, modes and efforts used, and unfinished items with reasons, based on the ledger - never invent work. When the user asks to persist memory ("写入记忆" / "记下来"), write decisions as save_lesson kind decision (choice + reason), pitfalls as lesson (pattern + fix) or remember, procedures as procedure; use project scope; record only conclusions that stay true next time; confirm to the user which entries were written. If the memory tools (save_lesson / remember / query_memory) are unavailable in this deployment, say so briefly and offer to write the note into a workspace file instead.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-schedule
+            name: '@deepseek-ai/dsh-tool-schedule'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: |
+                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+                    Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed to keep the tool catalog unchanged. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
+
+                    Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+                    Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+                    When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: delegation
+            name: cordis:group
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: tool-subagent-control
+                name: '@deepseek-ai/dsh-tool-subagent-control'
+              - id: tool-subagent
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: spawn
+                  toolName: subagent
+                  modelSelection: true
+                  modelDiscovery: true
+              - id: tool-subagent-fork
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: fork
+                  toolName: subagent_fork
+              - id: workflow-ptc
+                name: '@deepseek-ai/dsh-workflow-ptc'
+                config:
+                  provider: spawn
+              - id: tool-workflow
+                name: '@deepseek-ai/dsh-tool-workflow'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          - id: tool-plugin-manager
+            name: '@deepseek-ai/dsh-plugin-manager/tools'
+            disabled: !!js "!ctx.get('profileContext')"
+          - id: tool-plugin-market
+            name: '@deepseek-ai/dsh-plugin-market/tools'
+            disabled: true

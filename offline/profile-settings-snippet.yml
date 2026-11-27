@@ -1,0 +1,17 @@
+# 并入目标机 profile 的 cordis.patch.yml 顶层 YAML 数组（与预设片段同文件即可）。
+# 注意：补丁对同 id 行是整体替换 config——若目标机已有同 id 的行，
+# 请把这里的字段并进那一行，不要添加重复 id 的行。
+#
+# 1) 委派深度：秘书(Router) → Worker → 孙代理 → 曾孙代理
+- id: subagent
+  name: "@deepseek-ai/dsh-subagent"
+  config:
+    maxDepth: 3
+#
+# 2) 把「秘书模式」设为新建会话的默认预设（可选；也可在设置界面选择）。
+#    若目标机已有 agent-preset-registry 行，把 selectedDefault 并进去。
+- id: agent-preset-registry
+  name: "@deepseek-ai/dsh-agent-preset-registry"
+  config:
+    default: standard
+    selectedDefault: secretary
